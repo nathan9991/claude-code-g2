@@ -19,7 +19,7 @@ import type { PermissionMode } from '../config.ts'
 // Stdin accepts one JSON line per user turn:
 //   {"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}
 
-const DEFAULT_ALLOWED_TOOLS = [
+export const DEFAULT_ALLOWED_TOOLS = [
   'Bash',
   'Read',
   'Write',
@@ -30,13 +30,15 @@ const DEFAULT_ALLOWED_TOOLS = [
   'WebFetch',
 ]
 
-const HUD_SYSTEM_PROMPT = [
+export const HUD_SYSTEM_PROMPT = [
   "You are running on the user's AR glasses HUD.",
   'The screen is 576x288 pixels, monochrome green, and fits roughly 10 short lines of text.',
   'Keep every assistant message SHORT: 1 to 3 sentences, no markdown headers, no bullet lists unless strictly necessary, no code blocks unless the user literally asked for code.',
   'Be decisive. Do not ask clarifying questions unless the request is truly ambiguous.',
   'When you complete an action, report what you did in one sentence.',
 ].join(' ')
+
+export const DEFAULT_MAX_TURNS = 30
 
 export interface SpawnOptions {
   sessionId: string
@@ -45,6 +47,40 @@ export interface SpawnOptions {
   model?: string // 'sonnet' | 'opus' | full id; defaults to sonnet
   permissionMode?: PermissionMode
   resume?: boolean
+  allowedTools?: string[] | null
+  maxTurns?: number
+  systemPromptAppend?: string
+}
+
+export function buildClaudeArgs(opts: SpawnOptions): string[] {
+  const model = opts.model ?? 'sonnet'
+  const permissionMode = opts.permissionMode ?? 'bypassPermissions'
+  const resume = opts.resume ?? false
+  // bypassPermissions has its own dedicated flag in the CLI; the other two
+  // modes are passed via --permission-mode. The dedicated flag is what the
+  // user literally asked for: `claude --dangerously-skip-permissions`.
+  const permissionArgs =
+    permissionMode === 'bypassPermissions'
+      ? ['--dangerously-skip-permissions']
+      : ['--permission-mode', permissionMode]
+
+  const allowedToolsArgs = opts.allowedTools === null
+    ? []
+    : ['--allowedTools', (opts.allowedTools ?? DEFAULT_ALLOWED_TOOLS).join(' ')]
+
+  return [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--model', model,
+    '--add-dir', opts.cwd,
+    ...permissionArgs,
+    ...allowedToolsArgs,
+    '--append-system-prompt', opts.systemPromptAppend ?? HUD_SYSTEM_PROMPT,
+    '--max-turns', String(opts.maxTurns ?? DEFAULT_MAX_TURNS),
+    ...(resume ? ['--resume', opts.sessionId] : ['--session-id', opts.sessionId]),
+  ]
 }
 
 export type ProcEventHandler = (ev: TranscriptEvent) => void
@@ -59,6 +95,9 @@ export class ClaudeCodeProc {
   private permissionMode: PermissionMode
   private onEvent: ProcEventHandler
   private resume: boolean
+  private allowedTools?: string[] | null
+  private maxTurns?: number
+  private systemPromptAppend?: string
   // If the current run already emitted a `result` event, the subsequent
   // exit(0) is expected and we suppress the synthetic crash event.
   private sawResult = false
@@ -70,32 +109,25 @@ export class ClaudeCodeProc {
     this.model = opts.model ?? 'sonnet'
     this.permissionMode = opts.permissionMode ?? 'bypassPermissions'
     this.resume = opts.resume ?? false
+    this.allowedTools = opts.allowedTools
+    this.maxTurns = opts.maxTurns
+    this.systemPromptAppend = opts.systemPromptAppend
     this.onEvent = onEvent
   }
 
   start(): void {
     if (this.child) return
-    // bypassPermissions has its own dedicated flag in the CLI; the other two
-    // modes are passed via --permission-mode. The dedicated flag is what the
-    // user literally asked for: `claude --dangerously-skip-permissions`.
-    const permissionArgs =
-      this.permissionMode === 'bypassPermissions'
-        ? ['--dangerously-skip-permissions']
-        : ['--permission-mode', this.permissionMode]
-
-    const args = [
-      '-p',
-      '--input-format', 'stream-json',
-      '--output-format', 'stream-json',
-      '--verbose',
-      '--model', this.model,
-      '--add-dir', this.cwd,
-      ...permissionArgs,
-      '--allowedTools', DEFAULT_ALLOWED_TOOLS.join(' '),
-      '--append-system-prompt', HUD_SYSTEM_PROMPT,
-      '--max-turns', '30',
-      ...(this.resume ? ['--resume', this.sessionId] : ['--session-id', this.sessionId]),
-    ]
+    const args = buildClaudeArgs({
+      sessionId: this.sessionId,
+      cwd: this.cwd,
+      claudeBinary: this.claudeBinary,
+      model: this.model,
+      permissionMode: this.permissionMode,
+      resume: this.resume,
+      allowedTools: this.allowedTools,
+      maxTurns: this.maxTurns,
+      systemPromptAppend: this.systemPromptAppend,
+    })
 
     const env: NodeJS.ProcessEnv = {
       ...process.env, // let the CLI see its own auth files via HOME
