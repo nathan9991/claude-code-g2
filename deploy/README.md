@@ -48,9 +48,36 @@ launchctl bootout "gui/$(id -u)/com.liam.ccg2.$service"
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.liam.ccg2.$service.plist"
 ```
 
+## Even Hub package (.ehpk)
+
+From the repo root, run:
+
+```sh
+deploy/pack-ehpk.sh
+deploy/pack-ehpk.sh /tmp/claude-code-g2.ehpk
+```
+
+The default output is `./claude-code-g2.ehpk` in the caller's working directory;
+relative output paths are also resolved there. The script installs frontend
+dependencies, builds with a relative asset base in a temporary directory, and
+packages with the installed SDK version. It validates the EHPK header, copies the
+package to the output path, and prints its absolute path, byte size, and SHA-256.
+It does not write to `frontend/dist`.
+
+`frontend/app.json` uses the evenhub-cli 0.2.0 schema. Its network whitelist must
+contain the exact backend origin (scheme, host, and port); edit it and repack if
+the backend moves. Credentials persist in Even bridge storage sandboxed per
+`package_id`, so enter the backend URL and token once on the packaged app's
+Connect screen. QR dev-sideload values do not carry over. Publishing with
+`evenhub login`, `create`/`upload` is a manual step.
+
+## Tests
+
 Run `sh deploy/tests.sh` to check dry-run determinism, installation and retry
 behavior, plist validity, key updates and privacy, SPA routing, asset MIME types,
-caching, and traversal protection. Tests use a temporary fake home and repo with
-stubbed build/service commands; only the frontend fixture server uses real Bun.
-`CCG2_ROOT` overrides the installer's repo root, `CCG2_ENV_FILE` overrides the key
-helper's target, and `DIST_DIR`/`PORT` override the frontend server defaults.
+caching, traversal protection, and package commands, output validation, caller
+paths, and temporary directory cleanup. Tests use a temporary fake home and repo
+with stubbed build/service commands; only the frontend fixture server uses real Bun.
+`CCG2_ROOT` overrides the installer and packager's repo root, `CCG2_ENV_FILE`
+overrides the key helper's target, and `DIST_DIR`/`PORT` override the frontend
+server defaults.

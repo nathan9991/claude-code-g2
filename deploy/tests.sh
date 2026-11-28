@@ -39,6 +39,22 @@ name=${0##*/}
     for arg do printf ' %s' "$arg"; done
     printf '\n'
 } >> "$CCG2_STUB_LOG"
+if [ "$name" = bun ]; then
+    is_pack=false
+    output=
+    previous=
+    for arg do
+        if [ "$arg" = pack ]; then is_pack=true; fi
+        if [ "$previous" = -o ]; then output=$arg; fi
+        previous=$arg
+    done
+    if "$is_pack"; then
+        case "${CCG2_PACK_EMIT-}" in
+            ehpk) printf 'EHPKfixture\n' > "$output" ;;
+            junk) printf 'not a package\n' > "$output" ;;
+        esac
+    fi
+fi
 if [ "$name" = launchctl ]; then
     case "${1-}" in
         bootout) exit 1 ;;
@@ -218,6 +234,72 @@ check 'restart failure still exits 0' set_key sk-restart-failure
 check 'restart failure prints the required warning' grep -Fq 'WARNING: backend service not loaded - run deploy/install.sh' "$work/key.err"
 check 'restart failure does not leak the key' key_hidden 'sk-restart-failure'
 CCG2_LAUNCHCTL_EXIT=0
+
+# Package builds use a temporary dist and only copy a validated EHPK to the caller.
+sdk_package=$work/repo/frontend/node_modules/@evenrealities/even_hub_sdk/package.json
+mkdir -p "$(dirname "$sdk_package")"
+printf '{\n  "version": "0.0.9"\n}\n' > "$sdk_package"
+pack() { CCG2_ROOT="$work/repo" "$deploy_dir/pack-ehpk.sh" "$@" > "$work/pack.out" 2> "$work/pack.err"; }
+ehpk_header() { [ "$(head -c 4 "$1")" = EHPK ]; }
+pack_commands() {
+    build_dir=$(sed -n '2s|^bun x vite build --base \./ --outDir \(.*\)/dist --emptyOutDir$|\1|p' "$CCG2_STUB_LOG")
+    case "$build_dir" in
+        "$TMPDIR"/ccg2-pack.??????) ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' 'bun install' \
+        "bun x vite build --base ./ --outDir $build_dir/dist --emptyOutDir" \
+        "bun x @evenrealities/evenhub-cli pack app.json $build_dir/dist --sdk-ver 0.0.9 -o $build_dir/claude-code-g2.ehpk" \
+        > "$work/expected-commands"
+    cmp -s "$work/expected-commands" "$CCG2_STUB_LOG"
+}
+CCG2_PACK_EMIT=ehpk
+export CCG2_PACK_EMIT
+: > "$CCG2_STUB_LOG"
+package_output=$work/packages/explicit.ehpk
+check 'pack succeeds with an explicit output path' pack "$package_output"
+check 'pack creates the output file' test -s "$package_output"
+check 'package starts with EHPK' ehpk_header "$package_output"
+# The script prints the physical path (e.g. /var/folders resolves to /private/var/folders).
+physical_output=$(CDPATH='' cd -P "$work/packages" && pwd)/explicit.ehpk
+check 'pack prints the absolute output path' grep -Fxq "Package: $physical_output" "$work/pack.out"
+check 'pack prints the byte size' grep -Fxq "Bytes: $(wc -c < "$package_output" | tr -d '[:space:]')" "$work/pack.out"
+check 'pack prints the package sha256' grep -Fxq "$(shasum -a 256 "$physical_output")" "$work/pack.out"
+check 'pack commands have exact arguments and order with a shared temporary directory' pack_commands
+check 'pack removes its temporary directory' empty_dir "$TMPDIR"
+check 'pack resolves a relative path with spaces from the caller cwd' pack 'relative packages/custom.ehpk'
+check 'relative package lands in the caller cwd' test -s "$work/relative packages/custom.ehpk"
+check 'pack succeeds with the default output path' pack
+check 'default package lands in the caller cwd' test -s "$work/claude-code-g2.ehpk"
+check 'default package starts with EHPK' ehpk_header "$work/claude-code-g2.ehpk"
+check 'successful packs leave no temporary directory' empty_dir "$TMPDIR"
+check 'pack never creates frontend/dist' test ! -e "$work/repo/frontend/dist"
+for emission in none junk; do
+    CCG2_PACK_EMIT=$emission
+    package_output=$work/rejected-$emission/package.ehpk
+    check "pack emitting $emission exits 1" status_is 1 pack "$package_output"
+    check "pack emitting $emission reports ERROR" grep -Fq ERROR "$work/pack.err"
+    check "pack emitting $emission names the expected package" grep -Fq '/claude-code-g2.ehpk' "$work/pack.err"
+    check "pack emitting $emission does not create the output" test ! -e "$package_output"
+    check "pack emitting $emission does not create the output parent" test ! -e "$(dirname "$package_output")"
+    check "pack emitting $emission removes its temporary directory" empty_dir "$TMPDIR"
+done
+CCG2_PACK_EMIT=ehpk
+printf '{}\n' > "$sdk_package"
+check 'missing SDK version exits 1' status_is 1 pack "$work/missing-version.ehpk"
+check 'missing SDK version reports ERROR' grep -Fq ERROR "$work/pack.err"
+check 'missing SDK version does not create the output' test ! -e "$work/missing-version.ehpk"
+rm "$sdk_package"
+check 'missing SDK package.json exits 1' status_is 1 pack "$work/missing-sdk.ehpk"
+check 'missing SDK package.json reports ERROR' grep -Fq ERROR "$work/pack.err"
+check 'missing SDK package.json does not create the output' test ! -e "$work/missing-sdk.ehpk"
+check 'missing SDK removes its temporary directory' empty_dir "$TMPDIR"
+: > "$CCG2_STUB_LOG"
+check 'pack with two arguments exits 2' status_is 2 pack one two
+check 'pack usage is on stderr' grep -Fq 'Usage:' "$work/pack.err"
+check 'pack usage invokes no build commands' test ! -s "$CCG2_STUB_LOG"
+check 'failed packs never create frontend/dist' test ! -e "$work/repo/frontend/dist"
+unset CCG2_PACK_EMIT
 
 # Serve real HTTP using only the captured, absolute Bun executable.
 dist=$work/dist

@@ -1,12 +1,22 @@
 {
-  "id": "com.samsiavoshian.ccg2",
+  "package_id": "com.liam.ccg2",
+  "edition": "202601",
   "name": "Claude Code G2",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Run Claude Code from your G2 glasses.",
-  "author": "Sam Siavoshian",
-  "entry": "index.html",
+  "author": "Liam Siegel",
+  "min_sdk_version": "0.0.9",
+  "entrypoint": "index.html",
   "permissions": [
-    "audio",
-    "storage"
-  ]
+    {
+      "name": "g2-microphone",
+      "desc": "Records your voice prompts from the G2 glasses microphone so your Claude Code backend can transcribe them."
+    },
+    {
+      "name": "network",
+      "desc": "Connects to your own Claude Code G2 backend to list, run and stream Claude Code sessions.",
+      "whitelist": ["http://100.90.187.73:8787"]
+    }
+  ],
+  "supported_languages": ["en"]
 }
