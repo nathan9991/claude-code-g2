@@ -122,6 +122,9 @@ export class SessionManager {
         model: opts.model ?? this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         resume: opts.resume,
+        allowedTools: this.cfg.allowedTools,
+        maxTurns: this.cfg.maxTurns,
+        systemPromptAppend: this.cfg.systemPromptAppend,
       },
       (ev) => this.handleProcEvent(session.id, ev),
     )

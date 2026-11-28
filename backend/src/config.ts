@@ -19,6 +19,12 @@ export interface ConfigFile {
   permissionMode: PermissionMode
   model: ModelName
   openaiApiKey?: string
+  /** Absent uses the default 8 tools; null omits --allowedTools; otherwise a non-empty list of non-empty tool names. */
+  allowedTools?: string[] | null
+  /** Positive integer turn limit; absent defaults to 30. */
+  maxTurns?: number
+  /** Any string replaces the built-in HUD prompt; absent uses that prompt. */
+  systemPromptAppend?: string
 }
 
 export interface RuntimeConfig extends ConfigFile {
@@ -34,8 +40,6 @@ export const VALID_PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set([
 ])
 
 const CONFIG_DIR = path.join(os.homedir(), '.cc-g2')
-const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json')
-const SESSIONS_PATH = path.join(CONFIG_DIR, 'sessions.json')
 
 function defaultConfig(): ConfigFile {
   const homeCoding = path.join(os.homedir(), 'Desktop', 'Coding Stuff')
@@ -66,17 +70,46 @@ function defaultConfig(): ConfigFile {
   }
 }
 
-export function loadConfig(): RuntimeConfig {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 })
+function sanitizeSpawnFields(cfg: ConfigFile): void {
+  // Leave missing fields absent so the CLI defaults stay in buildClaudeArgs.
+  if (
+    cfg.allowedTools !== undefined &&
+    cfg.allowedTools !== null &&
+    !(
+      Array.isArray(cfg.allowedTools) &&
+      cfg.allowedTools.length > 0 &&
+      cfg.allowedTools.every((tool) => typeof tool === 'string' && tool.length > 0)
+    )
+  ) {
+    console.warn('[config] invalid allowedTools; using default')
+    delete cfg.allowedTools
+  }
+  if (
+    cfg.maxTurns !== undefined &&
+    !(typeof cfg.maxTurns === 'number' && Number.isInteger(cfg.maxTurns) && cfg.maxTurns > 0)
+  ) {
+    console.warn('[config] invalid maxTurns; using default')
+    delete cfg.maxTurns
+  }
+  if (cfg.systemPromptAppend !== undefined && typeof cfg.systemPromptAppend !== 'string') {
+    console.warn('[config] invalid systemPromptAppend; using default')
+    delete cfg.systemPromptAppend
+  }
+}
+
+export function loadConfig(configDir: string = CONFIG_DIR): RuntimeConfig {
+  const configPath = path.join(configDir, 'config.json')
+  const sessionsPath = path.join(configDir, 'sessions.json')
+  fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
 
   let cfg: ConfigFile
   let created = false
-  if (fs.existsSync(CONFIG_PATH)) {
+  if (fs.existsSync(configPath)) {
     try {
-      const raw = fs.readFileSync(CONFIG_PATH, 'utf8')
+      const raw = fs.readFileSync(configPath, 'utf8')
       cfg = JSON.parse(raw) as ConfigFile
     } catch (err) {
-      console.error(`[config] failed to parse ${CONFIG_PATH}:`, err)
+      console.error(`[config] failed to parse ${configPath}:`, err)
       console.error(`[config] falling back to defaults; your original file is untouched`)
       cfg = defaultConfig()
     }
@@ -106,13 +139,15 @@ export function loadConfig(): RuntimeConfig {
     created = true
   }
 
+  sanitizeSpawnFields(cfg)
+
   if (created) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 })
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), { mode: 0o600 })
   }
 
   // Fix perms on the config file defensively, even if it already existed
   try {
-    fs.chmodSync(CONFIG_PATH, 0o600)
+    fs.chmodSync(configPath, 0o600)
   } catch {
     /* best effort */
   }
@@ -142,8 +177,8 @@ export function loadConfig(): RuntimeConfig {
     '',
     '════════════════════════════════════════════════════════════════',
     '  Claude Code G2 backend',
-    '  Config:   ' + CONFIG_PATH,
-    '  Sessions: ' + SESSIONS_PATH,
+    '  Config:   ' + configPath,
+    '  Sessions: ' + sessionsPath,
     '  Projects: ' + validProjects.map((p) => p.name).join(', '),
     '',
     '  BEARER TOKEN:',
@@ -157,9 +192,9 @@ export function loadConfig(): RuntimeConfig {
 
   return {
     ...cfg,
-    configPath: CONFIG_PATH,
-    configDir: CONFIG_DIR,
-    sessionsPath: SESSIONS_PATH,
+    configPath,
+    configDir,
+    sessionsPath,
   }
 }
 
@@ -194,6 +229,9 @@ export function saveSettings(cfg: RuntimeConfig, update: SettingsUpdate): Runtim
     claudeBinary: next.claudeBinary,
     permissionMode: next.permissionMode,
     model: next.model,
+    allowedTools: next.allowedTools,
+    maxTurns: next.maxTurns,
+    systemPromptAppend: next.systemPromptAppend,
   }
   fs.writeFileSync(next.configPath, JSON.stringify(onDisk, null, 2), { mode: 0o600 })
   return next
