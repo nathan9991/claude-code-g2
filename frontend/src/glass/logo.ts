@@ -13,7 +13,7 @@ export async function loadClaudeLogo(): Promise<Uint8Array | null> {
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve()
       img.onerror = () => reject(new Error('image load failed'))
-      img.src = '/claudecode-color.png'
+      img.src = import.meta.env.BASE_URL + 'claudecode-color.png'
     })
 
     // Resize to 80x80 via canvas (G2 max tile is 200x100, we use 80x80)

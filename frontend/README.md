@@ -19,9 +19,12 @@ npx @evenrealities/evenhub-simulator@latest http://localhost:5173
 
 ## Build for Even Hub
 
-```bash
-npm run build
-npx @evenrealities/evenhub-cli pack app.json dist
+From the repo root:
+
+```sh
+deploy/pack-ehpk.sh [output-path]
 ```
 
-Upload the generated `.ehpk` file to the Even Hub.
+The output defaults to `./claude-code-g2.ehpk` in the caller's working directory.
+See [the deployment guide](../deploy/README.md#even-hub-package-ehpk) for the
+network whitelist, Connect setup, and manual publishing steps.

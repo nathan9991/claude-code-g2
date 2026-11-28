@@ -22,8 +22,7 @@ function Shell() {
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Shell />} />
-      <Route path="/g/*" element={<Shell />} />
+      <Route path="*" element={<Shell />} />
     </Routes>
   )
 }
